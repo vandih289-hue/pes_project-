@@ -1,0 +1,392 @@
+import csv
+import json
+
+PET_FIELDS = ["pet_id", "name", "type", "breed", "age", "owner"]
+PET_HEADERS = ["ID", "Name", "Type", "Breed", "Age", "Owner"]
+STATUSES = ("Scheduled", "Completed", "Cancelled")
+WIDTH = 52
+
+MENU = """
+====================================================
+                 VET CLINIC SYSTEM
+====================================================
+  1. Register Pet              7. Schedule Appointment
+  2. Display Pets              8. Update Status
+  3. Search Pet                9. Record Treatment
+  4. Update Pet               10. Medical History
+  5. Delete Pet               11. Analytics
+  6. Owner-wise Pets          12. Generate Report
+ 13. List Appointments         0. Exit
+===================================================="""
+
+pets = {}
+appointments = {}
+treatments = []
+
+
+def save_data():
+    with open("pets.csv", "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(PET_FIELDS)
+        for p in pets.values():
+            writer.writerow([p[k] for k in PET_FIELDS])
+    with open("appointments.json", "w") as f:
+        json.dump(appointments, f)
+    with open("treatments.json", "w") as f:
+        json.dump(treatments, f)
+
+
+def load_data():
+    try:
+        with open("pets.csv", newline="") as f:
+            for row in list(csv.reader(f))[1:]:
+                if len(row) == len(PET_FIELDS):
+                    pet = dict(zip(PET_FIELDS, row))
+                    pet["age"] = int(pet["age"])
+                    pets[pet["pet_id"]] = pet
+    except (OSError, ValueError, csv.Error):
+        pass
+
+    try:
+        with open("appointments.json") as f:
+            appointments.update(json.load(f))
+    except (OSError, ValueError, TypeError):
+        pass
+
+    try:
+        with open("treatments.json") as f:
+            treatments.extend(json.load(f))
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def show_title(text):
+    print()
+    print("=" * WIDTH)
+    print(text.upper().center(WIDTH))
+    print("=" * WIDTH)
+
+
+def show_message(text):
+    print()
+    print(">>", text)
+
+
+def print_table(headers, rows):
+    widths = []
+    for i, header in enumerate(headers):
+        width = len(header)
+        for row in rows:
+            width = max(width, len(str(row[i])))
+        widths.append(width)
+    header_line = "  ".join(header.ljust(widths[i]) for i, header in enumerate(headers))
+    print(header_line)
+    print("-" * len(header_line))
+    for row in rows:
+        print("  ".join(str(cell).ljust(widths[i]) for i, cell in enumerate(row)))
+
+
+def count_by(values):
+    counts = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    return counts
+
+
+def sort_ranked(counts, limit=None):
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    if limit is not None:
+        return ranked[:limit]
+    return ranked
+
+
+def pet_rows(pet_list):
+    return [[p["pet_id"], p["name"], p["type"], p["breed"], p["age"], p["owner"]] for p in pet_list]
+
+
+def ask_number(prompt, cast):
+    while True:
+        try:
+            value = cast(input(prompt))
+        except ValueError:
+            print("Invalid number. Enter a number.")
+            continue
+        if value < 0:
+            print("Invalid number. Enter 0 or more.")
+            continue
+        return value
+
+
+def ask_pet_fields(new=False):
+    prefix = "New " if new else ""
+    return {
+        "name": input(prefix + "Name: "),
+        "type": input(prefix + "Animal Type: "),
+        "breed": input(prefix + "Breed: "),
+        "age": ask_number(prefix + "Age: ", int),
+        "owner": input(prefix + "Owner Name: "),
+    }
+
+
+def register_pet():
+    show_title("Register Pet")
+    pid = input("Pet ID: ")
+    if pid in pets:
+        show_message("ID already exists.")
+        return
+    pets[pid] = {"pet_id": pid, **ask_pet_fields()}
+    save_data()
+    show_message("Pet registered.")
+
+
+def display_pets():
+    show_title("All Pets")
+    if not pets:
+        print("No pets registered.")
+        return
+    print_table(PET_HEADERS, pet_rows(pets.values()))
+
+
+def search_pet():
+    show_title("Search Pet")
+    key = input("Enter Pet ID or Name: ").strip().lower()
+    matches = [p for p in pets.values() if key in (p["pet_id"].lower(), p["name"].lower())]
+    if matches:
+        print_table(PET_HEADERS, pet_rows(matches))
+    else:
+        show_message("No pet found.")
+
+
+def update_pet():
+    show_title("Update Pet")
+    pid = input("Enter Pet ID to update: ")
+    if pid not in pets:
+        show_message("Not found.")
+        return
+    pets[pid].update(ask_pet_fields(new=True))
+    save_data()
+    show_message("Pet updated.")
+
+
+def delete_pet():
+    show_title("Delete Pet")
+    pid = input("Enter Pet ID to delete: ")
+    if pid not in pets:
+        show_message("Not found.")
+        return
+    del pets[pid]
+    save_data()
+    show_message("Pet deleted.")
+
+
+def owner_wise():
+    show_title("Pets by Owner")
+    if not pets:
+        print("No pets registered.")
+        return
+    owners = {}
+    for p in pets.values():
+        owners.setdefault(p["owner"], []).append(p["name"])
+    print_table(["Owner", "Pets"], [[owner, ", ".join(names)] for owner, names in owners.items()])
+
+
+def schedule_appointment():
+    show_title("Schedule Appointment")
+    aid = input("Appointment ID: ")
+    if aid in appointments:
+        show_message("Appointment ID already exists.")
+        return
+    pid = input("Pet ID: ")
+    if pid not in pets:
+        show_message("Pet not found.")
+        return
+    doc = input("Doctor Name: ")
+    date = input("Date (YYYY-MM-DD): ")
+    time = input("Time (HH:MM): ")
+
+    for a in appointments.values():
+        if (a["doctor"], a["date"], a["time"]) == (doc, date, time) and a["status"] != "Cancelled":
+            show_message("Doctor already booked for this slot.")
+            return
+
+    appointments[aid] = {
+        "appt_id": aid,
+        "pet_id": pid,
+        "doctor": doc,
+        "date": date,
+        "time": time,
+        "status": "Scheduled",
+    }
+    save_data()
+    show_message("Appointment scheduled.")
+
+
+def display_appointments():
+    show_title("All Appointments")
+    if not appointments:
+        print("No appointments scheduled.")
+        return
+    rows = []
+    for a in appointments.values():
+        pet = pets.get(a["pet_id"])
+        pet_name = pet["name"] if pet else a["pet_id"]
+        rows.append([pet_name, a["doctor"], a["date"], a["time"], a["status"]])
+    print_table(["Pet", "Doctor", "Date", "Time", "Status"], rows)
+
+
+def update_status():
+    show_title("Update Appointment Status")
+    aid = input("Appointment ID: ")
+    if aid not in appointments:
+        show_message("Not found.")
+        return
+    while True:
+        status = input("New Status (Scheduled/Completed/Cancelled): ").strip().title()
+        if status in STATUSES:
+            appointments[aid]["status"] = status
+            save_data()
+            show_message("Status updated to " + status + ".")
+            return
+        print("Invalid status. Use Scheduled, Completed or Cancelled.")
+
+
+def record_treatment():
+    show_title("Record Treatment")
+    aid = input("Appointment ID: ")
+    if aid not in appointments:
+        show_message("Appointment not found.")
+        return
+    cat = input("Treatment Category: ")
+    diag = input("Diagnosis: ")
+    details = input("Treatment Details: ")
+    med = ask_number("Medicine Charge: ", float)
+    treat = ask_number("Treatment Charge: ", float)
+    vax = input("Next Vaccination Date (YYYY-MM-DD or blank): ")
+    t = {
+        "appt_id": aid,
+        "pet_id": appointments[aid]["pet_id"],
+        "category": cat,
+        "diagnosis": diag,
+        "details": details,
+        "med_charge": med,
+        "treat_charge": treat,
+        "total": med + treat,
+        "next_vax": vax,
+    }
+    treatments.append(t)
+    appointments[aid]["status"] = "Completed"
+    save_data()
+    show_message("Treatment saved. Total cost: " + str(t["total"]))
+
+
+def medical_history():
+    show_title("Medical History")
+    pid = input("Pet ID: ")
+    records = [t for t in treatments if t["pet_id"] == pid]
+    if not records:
+        show_message("No treatments found for this pet.")
+        return
+    if pid in pets:
+        print("Pet:", pets[pid]["name"], "(" + pid + ")")
+    for number, t in enumerate(records, 1):
+        print()
+        print("Treatment", number)
+        print("  Appointment:", t["appt_id"])
+        print("  Category   :", t["category"])
+        print("  Diagnosis  :", t["diagnosis"])
+        print("  Details    :", t["details"])
+        print("  Charges    :", t["med_charge"], "medicine +", t["treat_charge"], "treatment =", t["total"])
+        print("  Next vax   :", t["next_vax"] or "None")
+
+
+def analytics():
+    show_title("Analytics")
+    animals = count_by(pets[t["pet_id"]]["type"] for t in treatments if t["pet_id"] in pets)
+    top = sort_ranked(animals, 3)
+    print("Top 3 Animal Types:")
+    if top:
+        print_table(["Animal Type", "Treatments"], [[kind, count] for kind, count in top])
+    else:
+        print("  None")
+
+    total_rev = sum(t["total"] for t in treatments)
+    if treatments:
+        average = total_rev / len(treatments)
+    else:
+        average = 0
+
+    ranked_categories = sort_ranked(count_by(t["category"] for t in treatments))
+    if ranked_categories:
+        common = ranked_categories[0][0]
+    else:
+        common = "None"
+
+    print()
+    for label, value in [
+        ("Total Revenue", total_rev),
+        ("Average Treatment Cost", average),
+        ("Most Common Category", common),
+    ]:
+        print(f"{label + ':':<26}{value}")
+
+    today = input("\nEnter today's date (YYYY-MM-DD): ")
+    print("\nPets due for vaccination:")
+    due = [
+        [pets[t["pet_id"]]["name"], t["next_vax"]]
+        for t in treatments
+        if t["next_vax"] and t["next_vax"] <= today and t["pet_id"] in pets
+    ]
+    if due:
+        print_table(["Pet", "Next Vaccination"], due)
+    else:
+        print("  None")
+
+    doctors = count_by(a["doctor"] for a in appointments.values())
+    print("\nDoctor-wise Appointments:")
+    if doctors:
+        print_table(["Doctor", "Appointments"], [[doc, count] for doc, count in sort_ranked(doctors)])
+    else:
+        print("  None")
+
+
+def generate_report():
+    show_title("Generate Report")
+    total_rev = sum(t["total"] for t in treatments)
+    with open("clinic_report.txt", "w") as f:
+        f.write("Total Pets: " + str(len(pets)) + "\n")
+        f.write("Total Appointments: " + str(len(appointments)) + "\n")
+        f.write("Total Treatments: " + str(len(treatments)) + "\n")
+        f.write("Total Revenue: " + str(total_rev) + "\n")
+    show_message("Report generated in clinic_report.txt")
+
+
+load_data()
+
+actions = {
+    "1": register_pet,
+    "2": display_pets,
+    "3": search_pet,
+    "4": update_pet,
+    "5": delete_pet,
+    "6": owner_wise,
+    "7": schedule_appointment,
+    "8": update_status,
+    "9": record_treatment,
+    "10": medical_history,
+    "11": analytics,
+    "12": generate_report,
+    "13": display_appointments,
+}
+
+while True:
+    print(MENU)
+    ch = input("\nChoice: ").strip()
+    if ch == "0":
+        save_data()
+        print("\nData saved. Goodbye.")
+        break
+    action = actions.get(ch)
+    if action:
+        action()
+    else:
+        print("\n>> Invalid choice. Enter a number from 0 to 13.")
